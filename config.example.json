@@ -1,0 +1,8 @@
+{
+  "host": "user@your-server",
+  "project_dirs": "/home /srv /opt /root",
+  "ignore_units": [
+    "cloud-init.service",
+    "systemd-networkd-wait-online.service"
+  ]
+}

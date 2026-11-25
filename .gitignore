@@ -1,0 +1,8 @@
+# Personal config (server address, login) and runtime output stay local
+config.json
+cache.json
+.env
+.env.*
+__pycache__/
+*.pyc
+.DS_Store
