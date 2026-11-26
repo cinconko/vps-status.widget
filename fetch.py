@@ -29,12 +29,25 @@ LIVE_STATES = {"active", "activating", "reloading"}
 
 
 def load_config():
-    cfg = {"host": "vps", "project_dirs": "/home /srv /opt /root", "ignore_units": []}
+    """Returns a list of servers. Accepts {"servers": [...]} or the older single {"host": ...}.
+
+    Top-level project_dirs / ignore_units are defaults that each server can override.
+    """
     try:
-        cfg.update(json.loads(CONFIG.read_text()))
+        raw = json.loads(CONFIG.read_text())
     except Exception:
-        pass
-    return cfg
+        raw = {}
+    defaults = {
+        "project_dirs": raw.get("project_dirs", "/home /srv /opt /root"),
+        "ignore_units": raw.get("ignore_units", []),
+    }
+    servers = raw.get("servers") or [{"host": raw.get("host", "vps")}]
+    out = []
+    for srv in servers:
+        srv = {**defaults, **srv}
+        srv.setdefault("name", srv["host"].split("@")[-1])
+        out.append(srv)
+    return out
 
 
 def run_probe(cfg):
@@ -262,19 +275,48 @@ def build(d, ignore_units=()):
     }
 
 
-def main():
-    cfg = load_config()
+def load_cache():
     try:
-        data = build(parse(run_probe(cfg)), ignore_units=cfg["ignore_units"])
-        data.update(ok=True, host=cfg["host"], stale=False)
-        CACHE.write_text(json.dumps(data))
+        cache = json.loads(CACHE.read_text())
+        return cache if isinstance(cache.get("servers"), dict) else {"servers": {}}
+    except Exception:
+        return {"servers": {}}
+
+
+def check_server(srv, cache):
+    """Probe one server; on failure fall back to its last good result."""
+    base = {"name": srv["name"], "host": srv["host"]}
+    try:
+        data = build(parse(run_probe(srv)), ignore_units=srv["ignore_units"])
+        data.update(base, ok=True, stale=False)
     except Exception as e:  # unreachable, timeout, bad config, ...
-        try:
-            data = json.loads(CACHE.read_text())
-            data.update(stale=True, error=str(e))
-        except Exception:
-            data = {"ok": False, "host": cfg["host"], "error": str(e)}
-    print(json.dumps(data))
+        prev = cache["servers"].get(srv["name"])
+        if prev:
+            data = {**prev, **base, "stale": True, "error": str(e)}
+        else:
+            data = {**base, "ok": False, "error": str(e), "allGood": False,
+                    "down": [], "failed": [], "sites": [], "projects": []}
+    return data
+
+
+def main():
+    servers = load_config()
+    cache = load_cache()
+    with ThreadPoolExecutor(max_workers=max(1, len(servers))) as pool:
+        results = list(pool.map(lambda srv: check_server(srv, cache), servers))
+
+    good = {r["name"]: r for r in results if r.get("ok") and not r.get("stale")}
+    names = {srv["name"] for srv in servers}
+    # keep only servers still in config.json, so renamed or removed ones don't linger
+    cache["servers"] = {k: v for k, v in {**cache["servers"], **good}.items() if k in names}
+    CACHE.write_text(json.dumps(cache))
+
+    print(json.dumps({
+        "ok": True,
+        "allGood": all(r.get("ok") and r.get("allGood") and not r.get("stale") for r in results),
+        "servers": results,
+        "checkedAt": int(time.time()),
+    }))
 
 
 if __name__ == "__main__":

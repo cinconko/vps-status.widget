@@ -1,6 +1,6 @@
 # vps-status.widget
 
-An [Übersicht](https://tracesof.net/uebersicht/) desktop widget that tells you, at a glance, whether everything on your VPS is up.
+An [Übersicht](https://tracesof.net/uebersicht/) desktop widget that tells you, at a glance, whether everything on your servers is up. It handles one VPS or many.
 It works out what to watch by itself; there is nothing to list by hand.
 
 - **Sites:** every domain in your nginx config, checked over HTTPS from your Mac. Shows the HTTP status, response time, and days left on the TLS certificate.
@@ -42,11 +42,29 @@ index.jsx  ──runs every 60 s──▶  fetch.py  ──ssh──▶  probe.s
 
 ## Config
 
+Put each server in `servers`. They're checked in parallel, and each gets its own section in the widget.
+
+```json
+{
+  "servers": [
+    { "name": "prod", "host": "user@your-server" },
+    { "name": "staging", "host": "my-ssh-alias", "project_dirs": "/srv /opt" }
+  ],
+  "project_dirs": "/home /srv /opt /root",
+  "ignore_units": ["cloud-init.service"]
+}
+```
+
 | Key | Meaning |
 |---|---|
-| `host` | SSH target. |
-| `project_dirs` | Where to look for projects on the server. |
-| `ignore_units` | systemd units that should never count as failures (for example, one-time boot tasks). |
+| `servers[].name` | Label shown in the widget. Defaults to the host. |
+| `servers[].host` | SSH target (`user@ip` or an alias from `~/.ssh/config`). |
+| `project_dirs` | Where to look for projects on the server. Can be set at the top level or per server. |
+| `ignore_units` | systemd units that should never count as failures (for example, one-time boot tasks). Can be set at the top level or per server. |
+
+The older single-server format (`{"host": "..."}`) still works.
+
+If a server can't be reached, it shows its last good data marked "stale", or "unreachable" if it has never answered. Either way, the overall header turns red.
 
 ## Statuses
 
@@ -70,4 +88,4 @@ index.jsx  ──runs every 60 s──▶  fetch.py  ──ssh──▶  probe.s
 
 - Seeing every process's ports and working directory needs root on the server. As a normal user, you'll get partial results.
 - Docker checks need the SSH user to be allowed to run `docker`.
-- One refresh takes about 5 to 15 seconds, depending on SSH latency and how many sites there are.
+- One refresh takes about 5 to 15 seconds, depending on SSH latency and how many sites there are. Servers are checked in parallel, so adding more servers barely changes this.

@@ -1,6 +1,6 @@
 // ─────────────────────────────────────────────────────────────────────
-//  VPS status (Übersicht) — are my services up, and how far along are my projects?
-//  fetch.py runs a read-only probe over ssh (see config.json). Refreshes each minute.
+//  VPS status (Übersicht) — are my servers up, and how far along are my projects?
+//  fetch.py probes every server in config.json over ssh (read-only), in parallel.
 // ─────────────────────────────────────────────────────────────────────
 
 export const command =
@@ -25,24 +25,28 @@ const card = {
   boxShadow: "0 8px 30px rgba(0,0,0,0.3)",
   boxSizing: "border-box",
 };
-const head = { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 };
+const head = { display: "flex", alignItems: "center", justifyContent: "space-between" };
 const title = { fontSize: 11, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", opacity: 0.6 };
+const section = { fontSize: 10, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", opacity: 0.45, margin: "10px 0 2px" };
 const sub = { fontSize: 11, opacity: 0.5, marginTop: 2 };
 const row = { padding: "8px 0", borderTop: "1px solid rgba(255,255,255,0.08)" };
 const rowTop = { display: "flex", alignItems: "center", gap: 8 };
 const name = { fontSize: 13, fontWeight: 600, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
 const meta = { fontSize: 11, opacity: 0.5, marginTop: 3, marginLeft: 16 };
 const bar = { height: 4, borderRadius: 2, background: "rgba(255,255,255,0.12)", marginTop: 6, marginLeft: 16, overflow: "hidden" };
+const server = { marginTop: 14, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.16)" };
+const RED = "#ff453a";
+const GREEN = "#30d158";
 
 const STATUS = {
-  running: { color: "#30d158", label: "running" },
+  running: { color: GREEN, label: "running" },
   partial: { color: "#ffd60a", label: "partial" },
-  stopped: { color: "#ff453a", label: "stopped" },
+  stopped: { color: RED, label: "stopped" },
   scheduled: { color: "#64d2ff", label: "scheduled" },
   idle: { color: "#8e8e93", label: "no process" },
 };
 
-const SITE = { up: "#30d158", warn: "#ffd60a", down: "#ff453a" };
+const SITE = { up: GREEN, warn: "#ffd60a", down: RED };
 
 const dot = (color) => ({
   width: 8, height: 8, borderRadius: 4, background: color, flexShrink: 0,
@@ -57,110 +61,119 @@ const ago = (epoch) => {
   return `${Math.floor(s / 86400)}d ago`;
 };
 
+const issues = (srv) => {
+  if (!srv.ok) return [`unreachable`];
+  return [...srv.down.map((n) => `${n} down`), ...srv.failed.map((n) => `${n} failed`)];
+};
+
+const Site = ({ s }) => {
+  const color = SITE[s.state];
+  const certLow = s.certDays !== null && s.certDays < 14;
+  return (
+    <div style={row}>
+      <div style={rowTop}>
+        <span style={dot(color)} />
+        <span style={name}>{s.domain}</span>
+        <span style={{ fontSize: 11, color }}>{s.code ? `${s.code} · ${s.ms}ms` : "unreachable"}</span>
+      </div>
+      <div style={meta}>
+        {s.certDays !== null && (
+          <span style={certLow ? { color: "#ffd60a", opacity: 1 } : null}>cert {s.certDays}d</span>
+        )}
+        {s.certDays !== null && s.projects.length ? " · " : ""}
+        {s.projects.length ? `→ ${s.projects.join(", ")}` : ""}
+        {s.error ? ` ${s.error}` : ""}
+      </div>
+    </div>
+  );
+};
+
+const Project = ({ p }) => {
+  const s = STATUS[p.status];
+  return (
+    <div style={row}>
+      <div style={rowTop}>
+        <span style={dot(s.color)} />
+        <span style={name}>
+          {p.name}
+          {p.version ? <span style={{ fontWeight: 400, opacity: 0.5, marginLeft: 6, fontSize: 11 }}>v{p.version}</span> : null}
+        </span>
+        <span style={{ fontSize: 11, color: s.color }}>{s.label}</span>
+      </div>
+      <div style={meta}>
+        {p.branch} · {ago(p.lastCommit)}
+        {p.dirty ? ` · ${p.dirty} uncommitted` : ""}
+        {p.ports.length ? ` · :${p.ports.join(", :")}` : ""}
+      </div>
+      {p.detected && p.detected.length > 0 && <div style={meta}>{p.detected.join(" · ")}</div>}
+      {p.problems && p.problems.length > 0 && (
+        <div style={{ ...meta, color: RED, opacity: 0.9 }}>{p.problems.join(", ")} down</div>
+      )}
+      {p.progress !== null && (
+        <>
+          <div style={bar}>
+            <div style={{ width: `${p.progress}%`, height: "100%", background: "#0a84ff" }} />
+          </div>
+          <div style={meta}>{p.done}/{p.done + p.todo} done · {p.progress}%</div>
+        </>
+      )}
+    </div>
+  );
+};
+
+const Server = ({ srv, first }) => {
+  const problems = issues(srv);
+  const good = srv.ok && srv.allGood && !srv.stale;
+  const color = !srv.ok ? RED : good ? GREEN : srv.stale ? "#ffd60a" : RED;
+  return (
+    <div style={first ? { marginTop: 12 } : server}>
+      <div style={head}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+          <span style={dot(color)} />
+          <span style={{ ...name, fontSize: 14 }}>{srv.name}</span>
+        </div>
+        <span style={{ fontSize: 11, color }}>
+          {!srv.ok ? "unreachable" : srv.stale ? "stale" : good ? `${srv.runningServices} services` : `${problems.length} issues`}
+        </span>
+      </div>
+      {(srv.error || (!good && problems.length > 0)) && (
+        <div style={{ ...sub, color: srv.ok ? RED : undefined, marginLeft: 16 }}>
+          {srv.ok && !srv.stale ? problems.join(" · ") : srv.error}
+        </div>
+      )}
+
+      {srv.sites && srv.sites.length > 0 && <div style={section}>Sites</div>}
+      {(srv.sites || []).map((s) => <Site key={s.domain} s={s} />)}
+
+      {srv.projects && srv.projects.length > 0 && <div style={section}>Projects</div>}
+      {(srv.projects || []).map((p) => <Project key={p.path} p={p} />)}
+
+      {srv.ok && srv.projects.length === 0 && <div style={sub}>No projects found.</div>}
+    </div>
+  );
+};
+
 export const render = ({ output }) => {
   let d;
   try {
     d = JSON.parse(output);
   } catch {
-    return <div style={card}>Checking VPS…</div>;
+    return <div style={card}>Checking servers…</div>;
   }
-  if (!d.ok) {
-    return (
-      <div style={card}>
-        <div style={title}>VPS unreachable</div>
-        <div style={{ ...sub, marginTop: 6 }}>{d.host}: {d.error}</div>
-      </div>
-    );
-  }
-
-  const attention = d.down.length + d.failed.length;
-  const headerColor = d.allGood ? "#30d158" : "#ff453a";
+  const servers = d.servers || [];
+  const attention = servers.filter((s) => !(s.ok && s.allGood && !s.stale)).length;
+  const headerColor = d.allGood ? GREEN : RED;
 
   return (
     <div style={card}>
       <div style={head}>
-        <div>
-          <div style={title}>VPS · {d.host}</div>
-          <div style={sub}>
-            {d.runningServices} services running
-            {d.stale ? " · stale (showing last good data)" : ""}
-          </div>
-        </div>
+        <div style={title}>Servers · {servers.length}</div>
         <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600, color: headerColor }}>
           <span style={dot(headerColor)} />
-          {d.allGood ? "All up" : `${attention} need attention`}
+          {d.allGood ? "All up" : `${attention} of ${servers.length} need attention`}
         </div>
       </div>
-
-      {!d.allGood && (
-        <div style={{ ...sub, color: "#ff453a", opacity: 0.9, marginBottom: 6 }}>
-          {[...d.down.map((n) => `${n} down`), ...d.failed.map((n) => `${n} failed`)].join(" · ")}
-        </div>
-      )}
-
-      {d.sites && d.sites.length > 0 && (
-        <div style={{ marginBottom: 10 }}>
-          <div style={{ ...title, fontSize: 10, margin: "4px 0 2px" }}>Sites</div>
-          {d.sites.map((s) => {
-            const color = SITE[s.state];
-            const certLow = s.certDays !== null && s.certDays < 14;
-            return (
-              <div key={s.domain} style={row}>
-                <div style={rowTop}>
-                  <span style={dot(color)} />
-                  <span style={name}>{s.domain}</span>
-                  <span style={{ fontSize: 11, color }}>
-                    {s.code ? `${s.code} · ${s.ms}ms` : "unreachable"}
-                  </span>
-                </div>
-                <div style={meta}>
-                  {s.certDays !== null && (
-                    <span style={certLow ? { color: "#ffd60a", opacity: 1 } : null}>cert {s.certDays}d</span>
-                  )}
-                  {s.certDays !== null && s.projects.length ? " · " : ""}
-                  {s.projects.length ? `→ ${s.projects.join(", ")}` : ""}
-                  {s.error ? ` ${s.error}` : ""}
-                </div>
-              </div>
-            );
-          })}
-          <div style={{ ...title, fontSize: 10, margin: "12px 0 2px" }}>Projects</div>
-        </div>
-      )}
-
-      {d.projects.map((p) => {
-        const s = STATUS[p.status];
-        return (
-          <div key={p.path} style={row}>
-            <div style={rowTop}>
-              <span style={dot(s.color)} />
-              <span style={name}>{p.name}{p.version ? <span style={{ fontWeight: 400, opacity: 0.5, marginLeft: 6, fontSize: 11 }}>v{p.version}</span> : null}</span>
-              <span style={{ fontSize: 11, color: s.color }}>{s.label}</span>
-            </div>
-            <div style={meta}>
-              {p.branch} · {ago(p.lastCommit)}
-              {p.dirty ? ` · ${p.dirty} uncommitted` : ""}
-              {p.ports.length ? ` · :${p.ports.join(", :")}` : ""}
-            </div>
-            {p.detected && p.detected.length > 0 && (
-              <div style={meta}>{p.detected.join(" · ")}</div>
-            )}
-            {p.problems && p.problems.length > 0 && (
-              <div style={{ ...meta, color: "#ff453a", opacity: 0.9 }}>{p.problems.join(", ")} down</div>
-            )}
-            {p.progress !== null && (
-              <>
-                <div style={bar}>
-                  <div style={{ width: `${p.progress}%`, height: "100%", background: "#0a84ff" }} />
-                </div>
-                <div style={meta}>{p.done}/{p.done + p.todo} done · {p.progress}%</div>
-              </>
-            )}
-          </div>
-        );
-      })}
-
-      {d.projects.length === 0 && <div style={sub}>No projects found under {d.host}.</div>}
+      {servers.map((srv, i) => <Server key={srv.name} srv={srv} first={i === 0} />)}
     </div>
   );
 };

@@ -1,5 +1,8 @@
 {
-  "host": "user@your-server",
+  "servers": [
+    { "name": "prod", "host": "user@your-server" },
+    { "name": "staging", "host": "my-ssh-alias", "project_dirs": "/srv /opt" }
+  ],
   "project_dirs": "/home /srv /opt /root",
   "ignore_units": [
     "cloud-init.service",
