@@ -12,6 +12,9 @@ export const className = `
   top: 24px;
   right: 24px;
   width: 320px;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  border-radius: 14px;
   font-family: -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif;
   color: #f5f5f7;
 `;
@@ -121,34 +124,54 @@ const Project = ({ p }) => {
   );
 };
 
+const chipRow = { display: "flex", flexWrap: "wrap", gap: "4px 10px", marginTop: 5, marginLeft: 16 };
+const chip = { display: "flex", alignItems: "center", gap: 5, fontSize: 11, opacity: 0.75, whiteSpace: "nowrap" };
+const smallDot = (color) => ({ ...dot(color), width: 6, height: 6, borderRadius: 3, boxShadow: "none" });
+
+const Chips = ({ items }) =>
+  items.length ? (
+    <div style={chipRow}>
+      {items.map((it) => (
+        <span key={it.key} style={chip} title={it.title}>
+          <span style={smallDot(it.color)} />
+          {it.label}
+        </span>
+      ))}
+    </div>
+  ) : null;
+
+const siteOk = (s) => s.state === "up";
+const projOk = (p) => !["stopped", "partial"].includes(p.status) && !(p.problems && p.problems.length);
+const siteChip = (s) => ({ key: s.url || s.domain, label: s.domain, color: SITE[s.state], title: `${s.code} · ${s.ms}ms` });
+const projChip = (p) => ({ key: p.path, label: p.name, color: STATUS[p.status].color, title: STATUS[p.status].label });
+
 const Server = ({ srv, first }) => {
   const problems = issues(srv);
   const good = srv.ok && srv.allGood && !srv.stale;
   const color = !srv.ok ? RED : good ? GREEN : srv.stale ? "#ffd60a" : RED;
+  const sites = srv.sites || [];
+  const projects = srv.projects || [];
+  const badSites = sites.filter((s) => !siteOk(s));
+  const badProjects = projects.filter((p) => !projOk(p));
   return (
-    <div style={first ? { marginTop: 12 } : server}>
+    <div style={first ? { marginTop: 10 } : { marginTop: 10, paddingTop: 8, borderTop: "1px solid rgba(255,255,255,0.08)" }}>
       <div style={head}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
           <span style={dot(color)} />
-          <span style={{ ...name, fontSize: 14 }}>{srv.name}</span>
+          <span style={{ ...name, fontSize: 13 }}>{srv.name}</span>
         </div>
         <span style={{ fontSize: 11, color }}>
-          {!srv.ok ? "unreachable" : srv.stale ? "stale" : good ? `${srv.runningServices} services` : `${problems.length} issues`}
+          {!srv.ok ? "nedostupný" : srv.stale ? "stará data" : good ? `${srv.runningServices} služeb` : `${problems.length} problémy`}
         </span>
       </div>
       {(srv.error || (!good && problems.length > 0)) && (
-        <div style={{ ...sub, color: srv.ok ? RED : undefined, marginLeft: 16 }}>
+        <div style={{ ...sub, color: srv.ok ? RED : undefined, marginLeft: 16, marginBottom: 6 }}>
           {srv.ok && !srv.stale ? problems.join(" · ") : srv.error}
         </div>
       )}
-
-      {srv.sites && srv.sites.length > 0 && <div style={section}>Sites</div>}
-      {(srv.sites || []).map((s) => <Site key={s.domain} s={s} />)}
-
-      {srv.projects && srv.projects.length > 0 && <div style={section}>Projects</div>}
-      {(srv.projects || []).map((p) => <Project key={p.path} p={p} />)}
-
-      {srv.ok && srv.projects.length === 0 && <div style={sub}>No projects found.</div>}
+      {badSites.map((s) => <Site key={s.domain} s={s} />)}
+      {badProjects.map((p) => <Project key={p.path} p={p} />)}
+      <Chips items={[...sites.filter(siteOk).map(siteChip), ...projects.filter(projOk).map(projChip)]} />
     </div>
   );
 };
@@ -162,7 +185,7 @@ const Group = ({ g, first }) => {
   const bad = servers.filter((srv) => !(srv.ok && srv.allGood && !srv.stale)).length
     + sites.filter((s) => s.state === "down").length;
   return (
-    <div style={first ? { marginTop: 12 } : { marginTop: 18 }}>
+    <div style={first ? { marginTop: 10 } : { marginTop: 16 }}>
       {g.name && (
         <div style={{ ...head, paddingBottom: 6, borderBottom: `2px solid ${color}55` }}>
           <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: 0.3 }}>{g.name}</span>
@@ -171,9 +194,10 @@ const Group = ({ g, first }) => {
       )}
       {servers.map((srv, i) => <Server key={srv.key || srv.name} srv={srv} first={i === 0} />)}
       {sites.length > 0 && (
-        <div style={servers.length ? server : { marginTop: 12 }}>
-          <div style={section}>Weby (jen URL)</div>
-          {sites.map((s) => <Site key={s.url} s={s} />)}
+        <div style={{ marginTop: 10, paddingTop: 8, borderTop: "1px solid rgba(255,255,255,0.08)" }}>
+          <div style={{ ...sub, marginTop: 0, marginLeft: 16 }}>weby bez SSH</div>
+          {sites.filter((s) => !siteOk(s)).map((s) => <Site key={s.url} s={s} />)}
+          <Chips items={sites.filter(siteOk).map(siteChip)} />
         </div>
       )}
     </div>
