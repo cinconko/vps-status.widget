@@ -42,13 +42,24 @@ index.jsx  ──runs every 60 s──▶  fetch.py  ──ssh──▶  probe.s
 
 ## Config
 
-Put each server in `servers`. They're checked in parallel, and each gets its own section in the widget.
+Organise servers into `groups` (for example, your own and your clients'). Every server and site is checked in parallel. Each group gets its own section with its own status, and the header sums them up.
 
 ```json
 {
-  "servers": [
-    { "name": "prod", "host": "user@your-server" },
-    { "name": "staging", "host": "my-ssh-alias", "project_dirs": "/srv /opt" }
+  "groups": [
+    {
+      "name": "Mine",
+      "servers": [
+        { "name": "prod", "host": "user@your-server" },
+        { "name": "old-box", "host": "user@retired-server", "enabled": false }
+      ],
+      "sites": ["my-landing-page.com"]
+    },
+    {
+      "name": "Clients",
+      "servers": [{ "name": "client-a", "host": "client-a-ssh-alias" }],
+      "sites": ["client-b.com", { "name": "client-c api", "url": "https://api.client-c.com/health" }]
+    }
   ],
   "project_dirs": "/home /srv /opt /root",
   "ignore_units": ["cloud-init.service"]
@@ -57,14 +68,17 @@ Put each server in `servers`. They're checked in parallel, and each gets its own
 
 | Key | Meaning |
 |---|---|
-| `servers[].name` | Label shown in the widget. Defaults to the host. |
-| `servers[].host` | SSH target (`user@ip` or an alias from `~/.ssh/config`). |
-| `project_dirs` | Where to look for projects on the server. Can be set at the top level or per server. |
-| `ignore_units` | systemd units that should never count as failures (for example, one-time boot tasks). Can be set at the top level or per server. |
+| `groups[].name` | Section title in the widget. |
+| `groups[].servers[]` | Servers to probe over SSH: `name`, `host` (`user@ip` or an alias from `~/.ssh/config`), and optionally `enabled: false` to keep a server in the config without checking it. |
+| `groups[].sites[]` | Sites with no SSH access (Vercel, shared hosting, a client's own box). Each is a domain, a full URL, or `{name, url}`. Checked over HTTPS only. |
+| `project_dirs` | Where to look for projects on a server. Can be set at the top level, per group, or per server. |
+| `ignore_units` | systemd units that should never count as failures (for example, one-time boot tasks). Same levels as `project_dirs`. |
 
-The older single-server format (`{"host": "..."}`) still works.
+Sites in a server's nginx config are found automatically, so you only need to list sites hosted somewhere you can't SSH into. If a listed site also appears in a server's nginx config, it's shown once, under that server.
 
-If a server can't be reached, it shows its last good data marked "stale", or "unreachable" if it has never answered. Either way, the overall header turns red.
+The older formats still work: a flat `{"servers": [...]}` list, or a single `{"host": "..."}`.
+
+If a server can't be reached, it shows its last good data marked "stale", or "unreachable" if it has never answered. Either way, its group turns red.
 
 ## Statuses
 

@@ -153,27 +153,56 @@ const Server = ({ srv, first }) => {
   );
 };
 
+const groupOk = (g) => g.allGood;
+
+const Group = ({ g, first }) => {
+  const servers = g.servers || [];
+  const sites = g.sites || [];
+  const color = g.allGood ? GREEN : RED;
+  const bad = servers.filter((srv) => !(srv.ok && srv.allGood && !srv.stale)).length
+    + sites.filter((s) => s.state === "down").length;
+  return (
+    <div style={first ? { marginTop: 12 } : { marginTop: 18 }}>
+      {g.name && (
+        <div style={{ ...head, paddingBottom: 6, borderBottom: `2px solid ${color}55` }}>
+          <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: 0.3 }}>{g.name}</span>
+          <span style={{ fontSize: 11, color }}>{g.allGood ? "vše běží" : `${bad} problém${bad === 1 ? "" : bad < 5 ? "y" : "ů"}`}</span>
+        </div>
+      )}
+      {servers.map((srv, i) => <Server key={srv.key || srv.name} srv={srv} first={i === 0} />)}
+      {sites.length > 0 && (
+        <div style={servers.length ? server : { marginTop: 12 }}>
+          <div style={section}>Weby (jen URL)</div>
+          {sites.map((s) => <Site key={s.url} s={s} />)}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const render = ({ output }) => {
   let d;
   try {
     d = JSON.parse(output);
   } catch {
-    return <div style={card}>Checking servers…</div>;
+    return <div style={card}>Kontroluji servery…</div>;
   }
-  const servers = d.servers || [];
-  const attention = servers.filter((s) => !(s.ok && s.allGood && !s.stale)).length;
+  // older fetch.py output had a flat "servers" list
+  const groups = d.groups || [{ name: "", servers: d.servers || [], sites: [], allGood: d.allGood }];
+  const total = groups.reduce((n, g) => n + (g.servers || []).length, 0);
+  const attention = groups.filter((g) => !groupOk(g)).length;
   const headerColor = d.allGood ? GREEN : RED;
 
   return (
     <div style={card}>
       <div style={head}>
-        <div style={title}>Servers · {servers.length}</div>
+        <div style={title}>Servery · {total}</div>
         <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600, color: headerColor }}>
           <span style={dot(headerColor)} />
-          {d.allGood ? "All up" : `${attention} of ${servers.length} need attention`}
+          {d.allGood ? "Vše běží" : `${attention} ${attention === 1 ? "skupina potřebuje" : "skupiny potřebují"} pozornost`}
         </div>
       </div>
-      {servers.map((srv, i) => <Server key={srv.name} srv={srv} first={i === 0} />)}
+      {groups.map((g, i) => <Group key={g.name || i} g={g} first={i === 0} />)}
     </div>
   );
 };

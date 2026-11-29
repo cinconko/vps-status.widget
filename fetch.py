@@ -16,6 +16,7 @@ import ssl
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -29,9 +30,11 @@ LIVE_STATES = {"active", "activating", "reloading"}
 
 
 def load_config():
-    """Returns a list of servers. Accepts {"servers": [...]} or the older single {"host": ...}.
+    """Returns a list of groups: [{"name", "servers": [...], "sites": [...]}].
 
-    Top-level project_dirs / ignore_units are defaults that each server can override.
+    Accepts {"groups": [...]}, the older {"servers": [...]}, or a single {"host": ...}.
+    Top-level project_dirs / ignore_units are defaults; a group or server can override them.
+    A server with "enabled": false is skipped (kept in config for later).
     """
     try:
         raw = json.loads(CONFIG.read_text())
@@ -41,12 +44,23 @@ def load_config():
         "project_dirs": raw.get("project_dirs", "/home /srv /opt /root"),
         "ignore_units": raw.get("ignore_units", []),
     }
-    servers = raw.get("servers") or [{"host": raw.get("host", "vps")}]
+    groups = raw.get("groups") or [{
+        "name": "",
+        "servers": raw.get("servers") or ([{"host": raw["host"]}] if raw.get("host") else [{"host": "vps"}]),
+        "sites": raw.get("sites", []),
+    }]
     out = []
-    for srv in servers:
-        srv = {**defaults, **srv}
-        srv.setdefault("name", srv["host"].split("@")[-1])
-        out.append(srv)
+    for g in groups:
+        gdef = {**defaults, **{k: g[k] for k in ("project_dirs", "ignore_units") if k in g}}
+        servers = []
+        for srv in g.get("servers", []):
+            srv = {**gdef, **srv}
+            if srv.get("enabled", True) is False:
+                continue
+            srv.setdefault("name", srv["host"].split("@")[-1])
+            srv["key"] = f"{g.get('name', '')}/{srv['name']}"
+            servers.append(srv)
+        out.append({"name": g.get("name", ""), "servers": servers, "sites": g.get("sites", [])})
     return out
 
 
@@ -106,6 +120,9 @@ def merge_sites(blocks):
         for name in b["names"]:
             if name == "_" or "*" in name or name.startswith("~"):
                 continue
+            # a bare IP (catch-all block) isn't a site, and HTTPS on it always fails the cert check
+            if re.fullmatch(r"[0-9.]+|\[?[0-9a-fA-F:]+\]?", name) or name == "localhost":
+                continue
             s = sites.setdefault(name, {"domain": name, "ssl": False, "root": "", "proxies": set()})
             s["ssl"] |= b["ssl"]
             s["root"] = s["root"] or b["root"]
@@ -129,7 +146,7 @@ def cert_days_left(domain, timeout=6):
 
 
 def check_site(site, timeout=8):
-    url = f"{'https' if site['ssl'] else 'http'}://{site['domain']}/"
+    url = site.get("url") or f"{'https' if site['ssl'] else 'http'}://{site['domain']}/"
     req = urllib.request.Request(url, headers={"User-Agent": "vps-status-widget"})
     t0 = time.time()
     code, error = None, None
@@ -285,12 +302,12 @@ def load_cache():
 
 def check_server(srv, cache):
     """Probe one server; on failure fall back to its last good result."""
-    base = {"name": srv["name"], "host": srv["host"]}
+    base = {"name": srv["name"], "host": srv["host"], "key": srv["key"]}
     try:
         data = build(parse(run_probe(srv)), ignore_units=srv["ignore_units"])
         data.update(base, ok=True, stale=False)
     except Exception as e:  # unreachable, timeout, bad config, ...
-        prev = cache["servers"].get(srv["name"])
+        prev = cache["servers"].get(srv["key"])
         if prev:
             data = {**prev, **base, "stale": True, "error": str(e)}
         else:
@@ -299,22 +316,66 @@ def check_server(srv, cache):
     return data
 
 
-def main():
-    servers = load_config()
-    cache = load_cache()
-    with ThreadPoolExecutor(max_workers=max(1, len(servers))) as pool:
-        results = list(pool.map(lambda srv: check_server(srv, cache), servers))
+def url_site(entry):
+    """A URL-only site from config: "example.com", "https://example.com/health", or {"url": ..., "name": ...}."""
+    if isinstance(entry, dict):
+        url, label = entry["url"], entry.get("name")
+    else:
+        url, label = entry, None
+    if "://" not in url:
+        url = f"https://{url}/"
+    host = urllib.parse.urlsplit(url).hostname or url
+    return {"domain": label or host, "host": host, "url": url, "ssl": url.startswith("https"), "projects": []}
 
-    good = {r["name"]: r for r in results if r.get("ok") and not r.get("stale")}
-    names = {srv["name"] for srv in servers}
+
+def check_url_site(site):
+    r = check_site(site)
+    # cert lookup uses the real hostname, not the display label
+    if site["ssl"] and site["domain"] != site["host"]:
+        r["certDays"] = cert_days_left(site["host"])
+    return {**site, **r}
+
+
+def server_ok(r):
+    return bool(r.get("ok") and r.get("allGood") and not r.get("stale"))
+
+
+def main():
+    groups = load_config()
+    cache = load_cache()
+    servers = [srv for g in groups for srv in g["servers"]]
+    url_sites = [(gi, url_site(e)) for gi, g in enumerate(groups) for e in g["sites"]]
+
+    with ThreadPoolExecutor(max_workers=max(1, len(servers) + len(url_sites))) as pool:
+        server_futs = [pool.submit(check_server, srv, cache) for srv in servers]
+        site_futs = [(gi, pool.submit(check_url_site, site)) for gi, site in url_sites]
+        results = {srv["key"]: fut.result() for srv, fut in zip(servers, server_futs)}
+        site_results = [(gi, fut.result()) for gi, fut in site_futs]
+
+    # a URL already found in a server's nginx config is shown there, not twice
+    nginx_domains = {s["domain"] for r in results.values() for s in r.get("sites", [])}
+
+    out_groups = []
+    for gi, g in enumerate(groups):
+        g_servers = [results[srv["key"]] for srv in g["servers"]]
+        g_sites = [s for i, s in site_results if i == gi and s["host"] not in nginx_domains]
+        g_sites.sort(key=lambda s: ({"down": 0, "warn": 1, "up": 2}[s["state"]], s["domain"]))
+        out_groups.append({
+            "name": g["name"],
+            "servers": g_servers,
+            "sites": g_sites,
+            "allGood": all(server_ok(r) for r in g_servers) and all(s["state"] != "down" for s in g_sites),
+        })
+
+    good = {k: r for k, r in results.items() if r.get("ok") and not r.get("stale")}
     # keep only servers still in config.json, so renamed or removed ones don't linger
-    cache["servers"] = {k: v for k, v in {**cache["servers"], **good}.items() if k in names}
+    cache["servers"] = {k: v for k, v in {**cache["servers"], **good}.items() if k in results}
     CACHE.write_text(json.dumps(cache))
 
     print(json.dumps({
         "ok": True,
-        "allGood": all(r.get("ok") and r.get("allGood") and not r.get("stale") for r in results),
-        "servers": results,
+        "allGood": all(g["allGood"] for g in out_groups),
+        "groups": out_groups,
         "checkedAt": int(time.time()),
     }))
 

@@ -1,7 +1,20 @@
 {
-  "servers": [
-    { "name": "prod", "host": "user@your-server" },
-    { "name": "staging", "host": "my-ssh-alias", "project_dirs": "/srv /opt" }
+  "groups": [
+    {
+      "name": "Mine",
+      "servers": [
+        { "name": "prod", "host": "user@your-server" },
+        { "name": "old-box", "host": "user@retired-server", "enabled": false }
+      ],
+      "sites": ["my-landing-page.com"]
+    },
+    {
+      "name": "Clients",
+      "servers": [
+        { "name": "client-a", "host": "client-a-ssh-alias", "project_dirs": "/srv /var/www" }
+      ],
+      "sites": ["client-b.com", { "name": "client-c api", "url": "https://api.client-c.com/health" }]
+    }
   ],
   "project_dirs": "/home /srv /opt /root",
   "ignore_units": [
