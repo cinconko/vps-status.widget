@@ -1,0 +1,6 @@
+target-version = "py39"
+line-length = 120
+
+[lint]
+# pyflakes (unused imports/variables, undefined names), bugbear, simplify, pyupgrade
+select = ["F", "B", "SIM", "UP", "E9"]

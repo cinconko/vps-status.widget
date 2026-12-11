@@ -1,0 +1,24 @@
+SVC	nginx.service	running
+SVC	web.service	running
+SVC	broken.service	failed
+SVC	cloud-init.service	failed
+PROJ	/opt/web	web	1700000000	0	0
+PROJ	/opt/bot	bot	1700000000	0	0
+PROJ	/opt/job	job	0	0	0
+PROJ	/srv/stack	stack	1700000000	2	1
+PROJ	/var/www/static	static	0	0	0
+PROJ	/opt/web.prev-20261205-003206	web.prev-20261205-003206	1700000000	0	0
+PROJ	/opt/bot.bak	bot.bak	0	0	0
+PORT	8600	/opt/web
+UNIT	web.service	active	success	simple	enabled	/opt/web	{ path=/opt/web/venv/bin/python ; argv[]=/opt/web/venv/bin/python app.py }
+UNIT	bot.service	inactive	exit-code	simple	enabled	/opt/bot	{ path=/opt/bot/run }
+UNIT	job.service	inactive	success	oneshot	static		{ path=/opt/job/run.sh }
+UNIT	cloud-init.service	failed	exit-code	oneshot	enabled		{ path=/usr/bin/cloud-init }
+TIMER	job.timer	job.service	active
+PROC	123	/opt/web	/opt/web/venv/bin/python app.py
+CRON	*/5 * * * * root /opt/job/run.sh
+SITE	 example.test www.example.test	0		
+SITE	 example.test www.example.test	1		 http://127.0.0.1:8600
+SITE	 192.0.2.10	1	/var/www/html	
+SITE	 _	0	/var/www/html	
+SITE	 static.example.test	1	/var/www/static	
